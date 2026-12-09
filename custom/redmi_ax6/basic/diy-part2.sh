@@ -88,12 +88,11 @@ endef
 define Package/libffi/description
 The libffi library provides a portable, high level programming interface to
 various calling conventions. This allows a programmer to call any function
-specified by a call interface description at run-time.
+specifications by a call interface description at run-time.
 FFI stands for Foreign Function Interface. A foreign function interface is the
-popular name for the interface that allows code written in one language to call
+popular name for the interface that allows code written in another language to call
 code written in another language. The libffi library really only provides the
-lowest, machine dependent layer of a fully featured foreign function interface.
-A layer must exist above libffi that handles type conversions for values passed
+lowest, machine dependent layer of a fully featured foreign function interface. A layer must exist above libffi that handles type conversions for values passed
 between the two languages.
 endef
 
@@ -156,9 +155,11 @@ sed -i 's/CONFIG_PACKAGE_wpad-basic-mbedtls=y/# CONFIG_PACKAGE_wpad-basic-mbedtl
 echo "# CONFIG_PACKAGE_wpad-basic is not set" >> .config
 echo "# CONFIG_PACKAGE_wpad-basic-mbedtls is not set" >> .config
 
-# ath11k ddwrt 固件冲突
-sed -i 's/CONFIG_PACKAGE_ath11k-firmware-ipq8074-ddwrt=y/# CONFIG_PACKAGE_ath11k-firmware-ipq8074-ddwrt/g' .config
-echo "# CONFIG_PACKAGE_ath11k-firmware-ipq8074-ddwrt is not set" >> .config
+# ath11k 无线固件：本高通 NSS 分支唯一可用固件为 ath11k-firmware-ipq8074-ddwrt，
+# 禁用它会导致无线固件整包缺失、射频起不来，因此保留该固件包，不再做冲突移除。
+# （原 ddwrt 固件禁用逻辑已停用，保留以备回退）
+# sed -i 's/CONFIG_PACKAGE_ath11k-firmware-ipq8074-ddwrt=y/# CONFIG_PACKAGE_ath11k-firmware-ipq8074-ddwrt/g' .config
+# echo "# CONFIG_PACKAGE_ath11k-firmware-ipq8074-ddwrt is not set" >> .config
 
 # ==============================================
 # 6. 修改默认网关IP 192.168.11.1
