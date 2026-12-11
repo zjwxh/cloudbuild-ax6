@@ -1,46 +1,71 @@
 name: Clean old Artifacts
+
 on:
   workflow_dispatch:
     inputs:
       keep_days:
-        description: 保留多少天内的产物，填0=删除全部artifacts
+        description: 保留多少天内的产物，填 0 = 删除全部 artifacts
         required: true
         default: "7"
+  # schedule:
+  #   - cron: "0 18 * * 0"   # 每周一 02:00(北京时间) 自动清一次
+
+concurrency:
+  group: clean-artifacts
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+
 jobs:
   cleanup:
     runs-on: ubuntu-latest
-    permissions:
-      actions: write
     steps:
-      - name: Delete old artifacts
+      - name: 删除过期 artifacts
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          KEEP_DAYS: ${{ github.event.inputs.keep_days }}
+          REPO: ${{ github.repository }}
+          KEEP_DAYS: ${{ inputs.keep_days }}
         run: |
           set -euo pipefail
-          if [ "$KEEP_DAYS" = "0" ];then
+
+          [[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] || { echo "❌ keep_days 需为非负整数：$KEEP_DAYS"; exit 1; }
+          if [ "$KEEP_DAYS" -eq 0 ]; then
             cutoff=0
           else
             cutoff=$(date -u -d "$KEEP_DAYS days ago" +%s)
           fi
-          echo "cutoff timestamp: $cutoff"
+          echo "截止时间：$(date -u -d "@$cutoff" '+%F %T UTC')（epoch=$cutoff）"
 
-          gh api --paginate "/repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-          | jq -r --arg cutoff "$cutoff" '.artifacts[] | select( ($cutoff == "0") or (.created_at | fromdateiso8601 < ($cutoff|tonumber)) ) | .id' \
-          | while read -r artifact_id;
-          do
-            if [ -z "$artifact_id" ];then continue; fi
-            echo "Deleting artifact id: $artifact_id"
-            gh api -X DELETE "/repos/${{ github.repository }}/actions/artifacts/$artifact_id"
+          # 先一次性收齐 id：边翻页边删会因分页偏移而漏删
+          mapfile -t ids < <(
+            gh api --paginate "/repos/$REPO/actions/artifacts?per_page=100" \
+            | jq -r -s --argjson c "$cutoff" \
+                '[ .[] | .artifacts[] | select((.created_at|fromdateiso8601) < $c) | .id ][]'
+          )
+          echo "命中 ${#ids[@]} 个 artifacts"
+
+          ok=0; fail=0
+          for id in "${ids[@]}"; do
+            if gh api -X DELETE "/repos/$REPO/actions/artifacts/$id" >/dev/null 2>&1; then
+              ok=$((ok+1))
+            else
+              echo "⚠️ 跳过（已失效或无权限）：$id"; fail=$((fail+1))
+            fi
           done
-          echo "✅清理完成"
+          echo "✅ 清理完成：成功 $ok，跳过 $fail"
 
-      - name: 📊 统计本仓库当前Artifact总占用(单位MB)
+      - name: 统计剩余占用
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          total_bytes=$(gh api --paginate "/repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-          | jq '[.artifacts[].size_in_bytes] | add // 0')
-          total_mb=$(echo "$total_bytes / 1048576" | bc -l)
-          printf "✅当前仓库Artifact总大小：%.2f MB (%d bytes)\n" "$total_mb" "$total_bytes"
+          read -r count bytes < <(
+            gh api --paginate "/repos/$REPO/actions/artifacts?per_page=100" \
+            | jq -s -r '[ .[].artifacts[] ] | "\(length) \(map(.size_in_bytes) | add // 0)"'
+          )
+          awk -v n="$count" -v b="$bytes" \
+            'BEGIN{printf "✅ 当前 artifacts：%d 个，合计 %.2f MB（%d bytes）\n", n, b/1048576, b}'
